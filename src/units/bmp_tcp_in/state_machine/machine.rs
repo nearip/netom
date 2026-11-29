@@ -76,7 +76,7 @@ use crate::{
         status_reporter::AnyStatusReporter,
     },
     ingress,
-    payload::{Payload, RouterId, Update},
+    payload::{Payload, RouterId, Update, WithdrawBulkEntry},
     roto_runtime::types::{
         explode_announcements, explode_withdrawals, PeerId, PeerRibType,
     },
@@ -385,7 +385,7 @@ impl BmpState {
     pub fn disconnect_into_register(
         &self,
         register: &ingress::Register,
-    ) -> Vec<(ingress::IngressId, Option<ingress::IngressInfo>)> {
+    ) -> Vec<WithdrawBulkEntry> {
         match self {
             BmpState::Dumping(v) => {
                 v.details.peer_states.disconnect_into_register(register)
@@ -815,10 +815,7 @@ where
             // path-children: each child holds RIB records under its own
             // mui, so every child must be flipped Disconnected and appear
             // in the withdraw set or its routes stay visible forever.
-            let entries: Vec<(
-                ingress::IngressId,
-                Option<ingress::IngressInfo>,
-            )> = removed_peers
+            let entries: Vec<WithdrawBulkEntry> = removed_peers
                 .iter()
                 .flat_map(|peer| {
                     std::iter::once(peer.ingress_id)
@@ -840,12 +837,9 @@ where
                     None,
                 ))
             } else {
-                let entries = entries.into_iter().collect::<SmallVec<
-                    [(ingress::IngressId, Option<ingress::IngressInfo>); 8],
-                >>();
-                self.mk_routing_update_result(Update::WithdrawBulk(Box::new(
-                    entries,
-                )))
+                self.mk_routing_update_result(Update::WithdrawBulk(
+                    entries.into(),
+                ))
             }
 
             /*
@@ -1864,7 +1858,7 @@ impl PeerStates {
     pub fn disconnect_into_register(
         &self,
         register: &ingress::Register,
-    ) -> Vec<(ingress::IngressId, Option<ingress::IngressInfo>)> {
+    ) -> Vec<WithdrawBulkEntry> {
         self.0
             .values()
             .flat_map(|peer| {

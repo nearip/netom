@@ -318,8 +318,8 @@ impl DirectUpdate for Receiver {
                 self.send(e).await;
             }
             Update::WithdrawBulk(ids) => {
-                for (id, info) in *ids {
-                    self.send(self.base(id, 4, info.as_ref())).await;
+                for (id, info) in ids.iter() {
+                    self.send(self.base(*id, 4, info.as_deref())).await;
                 }
             }
             Update::IngressReappeared(id) => {

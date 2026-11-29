@@ -831,7 +831,7 @@ pub async fn send_update_to_client(
                 if !send_peer_down(
                     client,
                     *ingress_id,
-                    info.as_ref(),
+                    info.as_deref(),
                     ingress_register,
                     forward_router_info,
                     fan_in_peer_distinguisher,

@@ -613,6 +613,10 @@ impl Payload {
 
 //------------ Update --------------------------------------------------------
 
+/// One entry of [`Update::WithdrawBulk`]: the withdrawn ingress and the
+/// optional `IngressInfo` snapshot taken when the withdrawal was emitted.
+pub type WithdrawBulkEntry = (IngressId, Option<Box<IngressInfo>>);
+
 #[derive(Clone, Debug)]
 pub enum Update {
     Single(Payload),
@@ -632,13 +636,16 @@ pub enum Update {
     // otherwise yield `IngressInfo::default()` and a Peer Down with a wrong
     // PPH. Producers that don't need to carry info can pass `None`.
     //
-    // The inner SmallVec is `Box`-ed so the enum doesn't reserve ~2.4 KB
-    // of inline storage on every `Update` slot — `IngressInfo` is a
-    // wide struct (~250–300 B) and an inline SmallVec<[(_, Option<II>); 8]>
-    // dominated size_of::<Update>() for buffers like bmp-out's dump_buffer,
-    // costing ~25x more memory per buffered entry than the variants
-    // actually in flight (which are mostly Single / Withdraw).
-    WithdrawBulk(Box<SmallVec<[(IngressId, Option<IngressInfo>); 8]>>),
+    // The entries are shared, not owned: a gate hands every downstream
+    // unit a clone of the `Update`, and one BMP session drop can withdraw
+    // millions of ADD-PATH path-children at once. With an owned list each
+    // clone was a full copy (rib, history writer and the rib's own
+    // downstream each took one), several GiB per reconnect. An `Arc`
+    // clone is a reference count. The snapshot is boxed so an entry is
+    // 16 bytes whether or not it carries one: `IngressInfo` is a wide
+    // struct (~250-300 B), and an inline `Option<IngressInfo>` made every
+    // entry that wide although nearly all of them are `None`.
+    WithdrawBulk(Arc<[WithdrawBulkEntry]>),
     // Used to signal the RibUnit a MUI should be set to active again.
     IngressReappeared(IngressId),
     UpstreamStatusChange(UpstreamStatus),
@@ -711,10 +718,14 @@ impl Update {
             }
             Update::Withdraw(..) => base,
             Update::WithdrawBulk(items) => {
-                // Box pointer is part of `base`; account for the heap
-                // SmallVec storage too.
-                base + items.len()
-                    * size_of::<(IngressId, Option<IngressInfo>)>()
+                // The Arc pointer is part of `base`. The entries are shared
+                // with every other clone; counting them as owned keeps the
+                // estimate conservative, since any one holder keeps them
+                // alive. A present snapshot is a separate allocation.
+                let snapshots =
+                    items.iter().filter(|(_, info)| info.is_some()).count();
+                base + items.len() * size_of::<WithdrawBulkEntry>()
+                    + snapshots * size_of::<IngressInfo>()
             }
             Update::IngressReappeared(..) => base,
             Update::UpstreamStatusChange(..) => base,

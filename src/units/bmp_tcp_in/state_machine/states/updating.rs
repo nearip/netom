@@ -23,7 +23,7 @@ use smallvec::SmallVec;
 
 use crate::{
     ingress::{self, IngressId},
-    payload::{Payload, Update},
+    payload::{Payload, Update, WithdrawBulkEntry},
     units::bmp_tcp_in::state_machine::machine::{
         BmpStateIdx, PeerState, PeerStates, UnknownPeerLog,
     },
@@ -139,9 +139,7 @@ impl BmpStateDetails<Updating> {
         // Connected and synthesized inPost entries (created by the
         // RouteMonitoring fallback in machine.rs::route_monitoring) would
         // leak in the ingress register across BMP session flaps.
-        let entries: SmallVec<
-            [(ingress::IngressId, Option<ingress::IngressInfo>); 8],
-        > = self
+        let entries: Arc<[WithdrawBulkEntry]> = self
             .details
             .peer_states
             .disconnect_into_register(&self.ingress_register)
@@ -152,7 +150,7 @@ impl BmpStateDetails<Updating> {
         if entries.is_empty() {
             Self::mk_state_transition_result(BmpStateIdx::Dumping, next_state)
         } else {
-            let update = Update::WithdrawBulk(Box::new(entries));
+            let update = Update::WithdrawBulk(entries);
             Self::mk_final_routing_update_result(next_state, update)
         }
 

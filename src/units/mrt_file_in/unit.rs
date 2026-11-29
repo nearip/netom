@@ -33,7 +33,9 @@ use crate::comms::{GateStatus, Terminated};
 use crate::config::ConfigPath;
 use crate::ingress::{self, IngressId, IngressInfo, IngressType};
 use crate::manager::{Component, WaitPoint};
-use crate::payload::{Payload, RotondaPaMap, RotondaRoute, Update};
+use crate::payload::{
+    Payload, RotondaPaMap, RotondaRoute, Update, WithdrawBulkEntry,
+};
 use crate::roto_runtime::types::{
     explode_announcements, explode_withdrawals,
 };
@@ -334,14 +336,14 @@ impl MrtInRunner {
                             .with_ingress_type(IngressType::Mrt),
                     )
                 {
-                    let mut entries = SmallVec::new();
-                    entries.push((ingress_id, None));
+                    let mut entries: Vec<WithdrawBulkEntry> =
+                        vec![(ingress_id, None)];
                     entries.extend(
                         import_state
                             .path_children(ingress_id)
                             .map(|child| (child, None)),
                     );
-                    let update = Update::WithdrawBulk(Box::new(entries));
+                    let update = Update::WithdrawBulk(entries.into());
                     gate.update_data(update).await;
                     debug!("Bulk withdraw for MRT peer {ingress_id} sent");
                 } else {

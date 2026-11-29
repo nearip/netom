@@ -39,7 +39,7 @@ use crate::comms::{Gate, GateStatus, Terminated};
 use crate::ingress::peer_stats::{BgpPeerStats, BgpPeerStatsRegistry};
 use crate::ingress::register::IngressState;
 use crate::ingress::IngressType;
-use crate::payload::{Payload, RotondaRoute, Update};
+use crate::payload::{Payload, RotondaRoute, Update, WithdrawBulkEntry};
 use crate::roto_runtime::types::{
     explode_announcements, explode_withdrawals, Output, OutputStreamMessage,
     PeerRibType, RotoOutputStream,
@@ -585,15 +585,13 @@ impl Processor {
                                         .update_data(Update::Withdraw(existing_id, None))
                                         .await;
                                 } else {
-                                    let mut entries: SmallVec<
-                                        [(ingress::IngressId, Option<ingress::IngressInfo>); 8],
-                                    > = smallvec![(existing_id, None)];
+                                    let mut entries: Vec<WithdrawBulkEntry> = vec![(existing_id, None)];
                                     for child in stale_children {
                                         self.ingresses.mark_disconnected(child);
                                         entries.push((child, None));
                                     }
                                     self.gate
-                                        .update_data(Update::WithdrawBulk(Box::new(entries)))
+                                        .update_data(Update::WithdrawBulk(entries.into()))
                                         .await;
                                 }
                             }
@@ -628,14 +626,12 @@ impl Processor {
                                 if old_ingress_id != session_ingress_id {
                                     let old_children =
                                         self.ingresses.ids_for_parent(old_ingress_id);
-                                    let mut entries: SmallVec<
-                                        [(ingress::IngressId, Option<ingress::IngressInfo>); 8],
-                                    > = smallvec![(old_ingress_id, None)];
+                                    let mut entries: Vec<WithdrawBulkEntry> = vec![(old_ingress_id, None)];
                                     entries.extend(
                                         old_children.iter().map(|id| (*id, None)),
                                     );
                                     self.gate
-                                        .update_data(Update::WithdrawBulk(Box::new(entries)))
+                                        .update_data(Update::WithdrawBulk(entries.into()))
                                         .await;
                                     for id in std::iter::once(old_ingress_id).chain(old_children) {
                                         self.ingresses.mark_disconnected(id);
@@ -786,14 +782,13 @@ impl Processor {
                     .update_data(Update::Withdraw(session_ingress_id, None))
                     .await;
             } else {
-                let mut entries: SmallVec<
-                    [(ingress::IngressId, Option<ingress::IngressInfo>); 8],
-                > = smallvec![(session_ingress_id, None)];
+                let mut entries: Vec<WithdrawBulkEntry> =
+                    vec![(session_ingress_id, None)];
                 entries.extend(
                     self.path_children.values().map(|id| (*id, None)),
                 );
                 self.gate
-                    .update_data(Update::WithdrawBulk(Box::new(entries)))
+                    .update_data(Update::WithdrawBulk(entries.into()))
                     .await;
             }
             // A reconnecting session for the same (remote_addr, remote_asn)

@@ -30,7 +30,7 @@ use crate::tracing::Tracer;
 use crate::units::rib_unit::rpki::RtrCache;
 use crate::{
     comms::{Gate, GateStatus},
-    payload::{Payload, Update, UpstreamStatus},
+    payload::{Payload, Update, UpstreamStatus, WithdrawBulkEntry},
     units::{
         bmp_tcp_in::{
             io::BmpStream, status_reporter::BmpTcpInStatusReporter,
@@ -428,9 +428,7 @@ impl RouterHandler {
         // to Terminated (graceful TerminationMessage), this is a no-op
         // because the terminate() handler already ran the same cleanup
         // before transitioning.
-        let entries: smallvec::SmallVec<
-            [(ingress::IngressId, Option<ingress::IngressInfo>); 8],
-        > = bmp_state_lock
+        let entries: Arc<[WithdrawBulkEntry]> = bmp_state_lock
             .as_ref()
             .unwrap()
             .disconnect_into_register(&ingress_register)
@@ -440,9 +438,7 @@ impl RouterHandler {
             entries.len(),
             ingress_register.current_serial(),
         );
-        self.gate
-            .update_data(Update::WithdrawBulk(Box::new(entries)))
-            .await;
+        self.gate.update_data(Update::WithdrawBulk(entries)).await;
 
         // Signal withdrawal of all address families for this ingress_id.
         // XXX if ingress ids are assigned properly, i.e. on the BGP level
