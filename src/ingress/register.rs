@@ -284,7 +284,7 @@ macro_rules! info_for_field{
                     $(
                         update_field!(old, new_info, $field);
                     )*
-                    // returns the replaced info
+                    // The entry was removed above, so this returns None.
                     lock.insert(id, old).map(|replaced| *replaced)
                 } else {
                     lock.insert(id, Box::new(new_info)).map(|replaced| *replaced)
@@ -721,7 +721,10 @@ impl Register {
     ///
     /// Returns the [`IngressInfo`] if the entry existed, `None` otherwise.
     pub fn remove(&self, id: IngressId) -> Option<IngressInfo> {
-        self.info.write().unwrap().remove(&id).map(|info| *info)
+        // Unbox after the guard is dropped, so the box's memory is freed
+        // outside the lock.
+        let removed = self.info.write().unwrap().remove(&id);
+        removed.map(|info| *info)
     }
 
     /// Remove an ingress entry only if it is currently `Disconnected`.
@@ -738,15 +741,18 @@ impl Register {
         id: IngressId,
     ) -> Option<IngressInfo> {
         let mut lock = self.info.write().unwrap();
-        match lock.get(&id) {
+        let removed = match lock.get(&id) {
             Some(info)
                 if info.state == Some(IngressState::Disconnected)
                     && info.pending_path_uses == 0 =>
             {
-                lock.remove(&id).map(|info| *info)
+                lock.remove(&id)
             }
             _ => None,
-        }
+        };
+        // Free the box outside the lock.
+        drop(lock);
+        removed.map(|info| *info)
     }
 
     /// Search for an existing BGP session by remote address, ASN, and ingress type

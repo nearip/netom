@@ -140,7 +140,7 @@ fn report(name: &str, before: usize, p: &Phase) {
 /// Insert fresh children `first..first+n`, one per path id.
 fn mint(reg: &Register, first: u32, n: u32) {
     for id in first..first + n {
-        reg.update_info(id, child(id % SESSIONS + u32::MAX - SESSIONS, id));
+        reg.update_info(id, child(u32::MAX - SESSIONS + id % SESSIONS, id));
     }
 }
 
@@ -191,7 +191,7 @@ fn register_readd_burst_heap() {
     // the entry by pointer is 16 bytes plus one control byte. Inline entries
     // (hundreds of bytes per bucket) fail this.
     let peak_entries = (base + burst) as usize;
-    let buckets = (peak_entries * 8 / 7).next_power_of_two();
+    let buckets = (peak_entries * 8).div_ceil(7).next_power_of_two().max(16);
     let bound = buckets * 24;
     let largest = load.largest.max(burst1.largest).max(burst2.largest);
     println!(
