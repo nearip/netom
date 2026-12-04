@@ -30,8 +30,20 @@ use crate::roto_runtime::types::PeerRibType;
 #[derive(Debug, Default)]
 pub struct Register {
     serial: AtomicU32,
-    info: RwLock<HashMap<IngressId, IngressInfo>>,
+    info: RwLock<IngressInfoMap>,
 }
+
+/// The register's map. Each entry is boxed so a bucket is 16 bytes (id and
+/// pointer) instead of a whole `IngressInfo`.
+///
+/// The map holds one entry per ADD-PATH path-child and never shrinks. An
+/// ADD-PATH re-send mints a fresh child per path before the old ones are
+/// reclaimed, so it can push the entry count past the load-factor threshold
+/// and double the bucket array for good. With inline entries one doubling
+/// from 2^23 to 2^24 buckets cost about 3 GiB in production (2026-12-04);
+/// boxed, the bucket array grows by 16 bytes per bucket, and an entry's own
+/// memory is returned when the entry is removed.
+pub type IngressInfoMap = HashMap<IngressId, Box<IngressInfo>>;
 
 pub type IngressId = u32;
 
@@ -272,9 +284,10 @@ macro_rules! info_for_field{
                     $(
                         update_field!(old, new_info, $field);
                     )*
-                    lock.insert(id, old) // returns the replaced info
+                    // returns the replaced info
+                    lock.insert(id, old).map(|replaced| *replaced)
                 } else {
-                    lock.insert(id, new_info) // returns the replaced info
+                    lock.insert(id, Box::new(new_info)).map(|replaced| *replaced)
                 }
             }
 
@@ -347,14 +360,19 @@ impl Register {
     /// the callback short; do not perform I/O or acquire RIB locks in it.
     pub fn with_info<T>(
         &self,
-        visit: impl FnOnce(&HashMap<IngressId, IngressInfo>) -> T,
+        visit: impl FnOnce(&IngressInfoMap) -> T,
     ) -> T {
         visit(&self.info.read().unwrap())
     }
 
     #[cfg(test)]
     pub fn cloned_info(&self) -> HashMap<IngressId, IngressInfo> {
-        self.info.read().unwrap().clone()
+        self.info
+            .read()
+            .unwrap()
+            .iter()
+            .map(|(&id, info)| (id, (**info).clone()))
+            .collect()
     }
 
     /// Test registration without cloning the ingress's display fields.
@@ -404,11 +422,11 @@ impl Register {
             if let Some(parent) = info.parent_ingress {
                 if !ids.contains(&parent) {
                     if let Some(parent_info) = lock.get(&parent) {
-                        res.insert(parent, parent_info.clone());
+                        res.insert(parent, (**parent_info).clone());
                     }
                 }
             }
-            res.insert(*id, info.clone());
+            res.insert(*id, (**info).clone());
         }
         res
     }
@@ -511,7 +529,7 @@ impl Register {
 
     /// Retrieve the information for the given [`IngressId`]
     pub fn get(&self, id: IngressId) -> Option<IngressInfo> {
-        self.info.read().unwrap().get(&id).cloned()
+        self.info.read().unwrap().get(&id).map(|info| (**info).clone())
     }
 
     /// Borrow compact route/session identity under one register lock. The
@@ -528,7 +546,7 @@ impl Register {
         ) -> R,
     ) -> R {
         let lock = self.info.read().unwrap();
-        let child = lock.get(&id);
+        let child = lock.get(&id).map(Box::as_ref);
         let is_path = child
             .is_some_and(|i| i.ingress_type == Some(IngressType::BgpPath));
         let session = if is_path {
@@ -536,10 +554,11 @@ impl Register {
         } else {
             id
         };
-        let info = lock.get(&session);
+        let info = lock.get(&session).map(Box::as_ref);
         let router = info
             .and_then(|i| i.parent_ingress)
-            .and_then(|id| lock.get(&id));
+            .and_then(|id| lock.get(&id))
+            .map(Box::as_ref);
         f(
             session,
             if is_path {
@@ -590,7 +609,7 @@ impl Register {
             .read()
             .unwrap()
             .get(&id)
-            .map(|info| (id, info.clone()).into())
+            .map(|info| (id, (**info).clone()).into())
     }
 
     /// Stream in the register's existing iteration order. Only the IDs are
@@ -620,7 +639,7 @@ impl Register {
                 if let Some(info) = info.get(&id) {
                     serde_json::to_writer(
                         &mut line,
-                        &IdAndInfo::from((id, info)),
+                        &IdAndInfo::from((id, &**info)),
                     )?;
                     Ok::<_, serde_json::Error>(true)
                 } else {
@@ -657,7 +676,7 @@ impl Register {
             .filter(|(_, info)| filter.filter(info))
             .map(|(&ingress_id, info)| OwnedIdAndInfo {
                 ingress_id,
-                ingress_info: info.clone(),
+                ingress_info: (**info).clone(),
             })
             .collect::<Vec<_>>()
     }
@@ -702,7 +721,7 @@ impl Register {
     ///
     /// Returns the [`IngressInfo`] if the entry existed, `None` otherwise.
     pub fn remove(&self, id: IngressId) -> Option<IngressInfo> {
-        self.info.write().unwrap().remove(&id)
+        self.info.write().unwrap().remove(&id).map(|info| *info)
     }
 
     /// Remove an ingress entry only if it is currently `Disconnected`.
@@ -724,7 +743,7 @@ impl Register {
                 if info.state == Some(IngressState::Disconnected)
                     && info.pending_path_uses == 0 =>
             {
-                lock.remove(&id)
+                lock.remove(&id).map(|info| *info)
             }
             _ => None,
         }
@@ -750,7 +769,7 @@ impl Register {
                     info.history_generation.saturating_add(1);
                 info.history_revision =
                     info.history_revision.saturating_add(1);
-                return Some((*id, info.clone()));
+                return Some((*id, (**info).clone()));
             }
         }
         None
@@ -933,7 +952,7 @@ impl Register {
                 {rib_type, peer_rib_type, peer_type, distinguisher, vrf_name}
             ) {
                 //log::debug!("found existing peer, id {id}");
-                return Some((*id, info.clone()));
+                return Some((*id, (**info).clone()));
             }
         }
         None
@@ -970,7 +989,7 @@ impl Register {
                     info.history_generation.saturating_add(1);
                 info.history_revision =
                     info.history_revision.saturating_add(1);
-                return Some((*id, info.clone()));
+                return Some((*id, (**info).clone()));
             }
         }
         None
@@ -1020,7 +1039,7 @@ impl Register {
                     info.history_generation.saturating_add(1);
                 info.history_revision =
                     info.history_revision.saturating_add(1);
-                return Some((*id, info.clone()));
+                return Some((*id, (**info).clone()));
             }
         }
         log::debug!("no match in find_existing_bmp_router");
@@ -1268,7 +1287,7 @@ mod tests {
                                 }
                                 serde_json::to_writer(
                                     &mut out,
-                                    &IdAndInfo::from((id, info)),
+                                    &IdAndInfo::from((id, &**info)),
                                 )
                                 .unwrap();
                                 first = false;
@@ -1284,7 +1303,7 @@ mod tests {
                             {
                                 serde_json::to_writer(
                                     &mut out,
-                                    &IdAndInfo::from((id, info)),
+                                    &IdAndInfo::from((id, &**info)),
                                 )
                                 .unwrap();
                                 out.push(b'\n');

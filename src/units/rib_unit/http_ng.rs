@@ -392,7 +392,7 @@ fn build_flowspec_response(
                 .filter(|row| {
                     all.get(&row.ingress_id)
                         .map(|info| {
-                            super::rib::ingress_type_matches(want, info, &all)
+                            super::rib::ingress_type_matches(want, info, all)
                         })
                         .unwrap_or(false)
                 })

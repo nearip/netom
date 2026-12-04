@@ -1,5 +1,6 @@
 use roaring::RoaringBitmap;
 use std::{
+    borrow::Borrow,
     collections::{hash_set, HashMap, HashSet},
     fmt,
     hash::{BuildHasher, Hasher},
@@ -3353,13 +3354,16 @@ impl RouteSource {
 /// The session an ingress belongs to: an ADD-PATH path-child
 /// ([`IngressType::BgpPath`]) carries no session data of its own, so it
 /// resolves to its parent.
-pub(crate) fn session_info<'a>(
+///
+/// `all` is either the live register map (boxed entries, under its read
+/// lock) or a query's owned snapshot; both resolve the same way.
+pub(crate) fn session_info<'a, V: Borrow<IngressInfo>>(
     info: &'a IngressInfo,
-    all: &'a HashMap<IngressId, IngressInfo>,
+    all: &'a HashMap<IngressId, V>,
 ) -> &'a IngressInfo {
     if info.ingress_type == Some(IngressType::BgpPath) {
         if let Some(parent) = info.parent_ingress.and_then(|p| all.get(&p)) {
-            return parent;
+            return parent.borrow();
         }
     }
     info
@@ -3397,10 +3401,10 @@ pub(crate) fn route_origin_asn(
 /// ([`IngressType::BgpPath`]) says nothing about where the route came from, so
 /// it is attributed to its parent session. Without that, `ingressType=bgp`
 /// would silently drop every route from an ADD-PATH peer.
-pub(crate) fn ingress_type_matches(
+pub(crate) fn ingress_type_matches<V: Borrow<IngressInfo>>(
     want: IngressType,
     info: &IngressInfo,
-    all: &HashMap<IngressId, IngressInfo>,
+    all: &HashMap<IngressId, V>,
 ) -> bool {
     let own = info.ingress_type;
 
@@ -3413,7 +3417,7 @@ pub(crate) fn ingress_type_matches(
     let session_type = if own == Some(IngressType::BgpPath) {
         info.parent_ingress
             .and_then(|parent| all.get(&parent))
-            .and_then(|parent| parent.ingress_type)
+            .and_then(|parent| parent.borrow().ingress_type)
     } else {
         own
     };
@@ -3437,13 +3441,15 @@ pub(crate) fn ingress_type_matches(
 /// session, and a child carries no `peer_rib_type` of its own. Comparing the
 /// child's own field dropped every ADD-PATH record of a Loc-RIB session, so
 /// `ribType=loc` answered with the few non-ADD-PATH records only.
-pub(crate) fn rib_type_matches(
+pub(crate) fn rib_type_matches<V: Borrow<IngressInfo>>(
     want: PeerRibType,
     info: &IngressInfo,
-    all: &HashMap<IngressId, IngressInfo>,
+    all: &HashMap<IngressId, V>,
 ) -> bool {
     let session = if info.ingress_type == Some(IngressType::BgpPath) {
-        info.parent_ingress.and_then(|parent| all.get(&parent))
+        info.parent_ingress
+            .and_then(|parent| all.get(&parent))
+            .map(Borrow::borrow)
     } else {
         Some(info)
     };

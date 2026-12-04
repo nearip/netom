@@ -93,7 +93,7 @@ impl WebUI {
                     info.ingress_type == Some(IngressType::Bmp)
                         && **id != ingress_id
                 })
-                .map(|(&id, info)| BmpRouter::new(id, info.clone()))
+                .map(|(&id, info)| BmpRouter::new(id, (**info).clone()))
                 .collect()
         });
 
@@ -111,7 +111,7 @@ impl WebUI {
                         info.remote_addr.unwrap(),
                     ))
                     .or_default();
-                infos.push((*id, info.clone()))
+                infos.push((*id, (**info).clone()))
             }
         });
         BmpDetails {
@@ -350,7 +350,7 @@ impl WebUI {
                         info.remote_addr.unwrap(),
                     ))
                     .or_default();
-                infos.push((*id, info.clone()));
+                infos.push((*id, (**info).clone()));
                 infos.sort_by(|a, b| {
                     a.1.peer_rib_type.cmp(&b.1.peer_rib_type)
                 });
@@ -412,7 +412,7 @@ impl WebUI {
                         Some(IngressType::BgpViaBmp | IngressType::Bgp)
                     )
                 })
-                .map(|(&id, info)| (id, info.clone()))
+                .map(|(&id, info)| (id, (**info).clone()))
                 .collect::<Vec<_>>()
         });
         let mut peers = register
@@ -511,7 +511,7 @@ impl WebUI {
                         Some(IngressType::BgpViaBmp | IngressType::Bgp)
                     )
                 })
-                .map(|(&id, info)| (id, info.clone()))
+                .map(|(&id, info)| (id, (**info).clone()))
                 .collect::<Vec<_>>()
         });
         let s = state.store.load();
@@ -782,7 +782,7 @@ impl WebUI {
                         info.ingress_type
                             == Some(crate::ingress::IngressType::Bmp)
                     })
-                    .map(|info| BmpRouter::new(ingress_a, info.clone()))
+                    .map(|info| BmpRouter::new(ingress_a, (**info).clone()))
                 else {
                     return Err(format!(
                         "no (BMP) ingress with id {ingress_a}"
@@ -795,7 +795,7 @@ impl WebUI {
                         info.ingress_type
                             == Some(crate::ingress::IngressType::Bmp)
                     })
-                    .map(|info| BmpRouter::new(ingress_b, info.clone()))
+                    .map(|info| BmpRouter::new(ingress_b, (**info).clone()))
                 else {
                     return Err(format!(
                         "no (BMP) ingress with id {ingress_b}"
